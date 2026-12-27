@@ -101,9 +101,14 @@ export default function KomisariatKegiatanPage() {
   const [selectedTab, setSelectedTab] = useState<"timeline" | "screening" | "absensi" | "twibbon">("timeline");
 
   const handleUpdateTimelineEvent = async (updatedEvent: EventActivity) => {
+    const previousEvents = events;
     const updatedEvents = events.map((e) => (String(e.id) === String(updatedEvent.id) ? updatedEvent : e));
     setEvents(updatedEvents);
-    await db.saveEvents(updatedEvents);
+    const saved = await db.upsertEvent(updatedEvent);
+    if (!saved) {
+      setEvents(previousEvents);
+      showToast("Gagal menyimpan perubahan timeline kegiatan ke server.");
+    }
   };
 
   const generateUniqueNTA = (cadresList: any[]): string => {
@@ -433,9 +438,16 @@ export default function KomisariatKegiatanPage() {
       waGroupLink: eventData.waGroupLink || ""
     });
 
+    const previousEvents = events;
     const updatedEvents = [newEvent, ...events];
     setEvents(updatedEvents);
-    await db.saveEvents(updatedEvents);
+    const saved = await db.upsertEvent(newEvent);
+
+    if (!saved) {
+      setEvents(previousEvents);
+      showToast("Gagal menyimpan kegiatan baru ke server. Pastikan akun Anda memiliki akses yang sesuai.");
+      return;
+    }
 
     setSelectedEventId(newEvent.id);
     setShowCreateModal(false);
@@ -456,10 +468,12 @@ export default function KomisariatKegiatanPage() {
   }) => {
     const tid = eventData.tenant_id ?? eventData.komisariat_id;
     const isCabang = tid === CABANG_TENANT_ID || (eventData.commissariat && eventData.commissariat.includes("Cabang"));
+    let updatedTarget: EventActivity | null = null;
+    const previousEvents = events;
     const updatedEvents = events.map((e) => {
       if (e.id === editEventId) {
         const assignedId = isCabang ? CABANG_TENANT_ID : (tid !== undefined ? tid : (e.tenant_id || e.komisariat_id));
-        return {
+        updatedTarget = {
           ...e,
           name: eventData.name,
           level: eventData.level,
@@ -471,12 +485,21 @@ export default function KomisariatKegiatanPage() {
           sessions: eventData.sessions && eventData.sessions.length > 0 ? eventData.sessions : [],
           waGroupLink: eventData.waGroupLink ?? e.waGroupLink ?? ""
         };
+        return updatedTarget;
       }
       return e;
     });
 
+    if (!updatedTarget) return;
+
     setEvents(updatedEvents);
-    await db.saveEvents(updatedEvents);
+    const saved = await db.upsertEvent(updatedTarget);
+
+    if (!saved) {
+      setEvents(previousEvents);
+      showToast("Gagal memperbarui kegiatan di server. Pastikan akun Anda memiliki akses yang sesuai.");
+      return;
+    }
 
     setShowEditModal(false);
     setEditEventId("");

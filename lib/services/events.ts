@@ -148,22 +148,31 @@ export async function getEvents(defaultData: EventActivity[] = []): Promise<Even
   return cleaned;
 }
 
+function normalizeEventForSave(e: EventActivity) {
+  const { formFields, ...rest } = e as any;
+  const cleanDescription = typeof e.description === "string"
+    ? e.description.replace(/\s*<!--\s*WA_LINK:.*?\s*-->/g, "").trim()
+    : (e.description || "");
+  return {
+    ...rest,
+    timeline: e.timeline || getDefaultEventTimeline(e),
+    description: cleanDescription,
+    waGroupLink: e.waGroupLink || null,
+    created_at: (e as any).created_at || new Date().toISOString(),
+    commissariat: normalizeKomisariat(e.commissariat)
+  };
+}
+
 export async function saveEvents(eventsList: EventActivity[]): Promise<boolean> {
-  const normalized = eventsList.map(e => {
-    const { formFields, ...rest } = e as any;
-    const cleanDescription = typeof e.description === "string"
-      ? e.description.replace(/\s*<!--\s*WA_LINK:.*?\s*-->/g, "").trim()
-      : (e.description || "");
-    return {
-      ...rest,
-      timeline: e.timeline || getDefaultEventTimeline(e),
-      description: cleanDescription,
-      waGroupLink: e.waGroupLink || null,
-      created_at: (e as any).created_at || new Date().toISOString(),
-      commissariat: normalizeKomisariat(e.commissariat)
-    };
-  });
+  const normalized = eventsList.map(normalizeEventForSave);
   return saveTableData<EventActivity>("kegiatan", KEYS.EVENTS, normalized as any);
+}
+
+export async function upsertEvent(event: EventActivity): Promise<boolean> {
+  const normalized = normalizeEventForSave(event);
+  return saveTableData<EventActivity>("kegiatan", KEYS.EVENTS, [normalized as any], {
+    mergeLocalCache: true
+  });
 }
 
 export async function deleteEvent(id: string): Promise<boolean> {

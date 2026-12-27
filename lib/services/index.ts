@@ -1,5 +1,5 @@
 import { getCadres, saveCadres, upsertCadre, updateCadre, getAnggota, getAnggotaPaginated, saveAnggota, upsertAnggota, updateAnggota, deleteCadre, deleteAnggota } from "./anggota";
-import { getEvents, saveEvents, deleteEvent, getDefaultEventTimeline } from "./events";
+import { getEvents, saveEvents, upsertEvent, deleteEvent, getDefaultEventTimeline } from "./events";
 import { getRegistrations, getRegistrationsPaginated, saveRegistrations, upsertRegistration, updateRegistration, deleteRegistration } from "./registrations";
 import { getRequirements, saveRequirements, upsertRequirement, deleteRequirement } from "./requirements";
 import { getBoards, saveBoards, deleteBoard, deletePengurus } from "./boards";
@@ -81,6 +81,7 @@ export const db = {
   // Events / Kegiatan
   getEvents,
   saveEvents,
+  upsertEvent,
   deleteEvent,
 
   // Registrations / Pendaftaran
