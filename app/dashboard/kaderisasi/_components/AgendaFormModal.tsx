@@ -88,6 +88,8 @@ export function AgendaFormModal({
   // Materi
   const [materiList, setMateriList] = useState<KaderisasiMateri[]>([]);
   const [newMateriJudul, setNewMateriJudul] = useState("");
+  const [editingMateriId, setEditingMateriId] = useState<string | null>(null);
+  const [editMateriJudul, setEditMateriJudul] = useState("");
 
   // Form Fields
   const [formFields, setFormFields] = useState<FormField[]>([]);
@@ -187,6 +189,8 @@ export function AgendaFormModal({
 
       setActiveTab("info");
       setNewMateriJudul("");
+      setEditingMateriId(null);
+      setEditMateriJudul("");
       setNewFieldLabel("");
       setNewFieldType("file");
       setNewFieldRequired(true);
@@ -449,6 +453,30 @@ export function AgendaFormModal({
 
   const handleRemoveMateri = (id: string) => {
     setMateriList(materiList.filter((m) => m.id !== id));
+    if (editingMateriId === id) {
+      setEditingMateriId(null);
+      setEditMateriJudul("");
+    }
+  };
+
+  const handleStartEditMateri = (m: KaderisasiMateri) => {
+    setEditingMateriId(m.id);
+    setEditMateriJudul(m.judul);
+  };
+
+  const handleSaveEditMateri = () => {
+    const trimmed = editMateriJudul.trim();
+    if (!editingMateriId || !trimmed) return;
+    setMateriList((prev) =>
+      prev.map((m) => (m.id === editingMateriId ? { ...m, judul: trimmed } : m))
+    );
+    setEditingMateriId(null);
+    setEditMateriJudul("");
+  };
+
+  const handleCancelEditMateri = () => {
+    setEditingMateriId(null);
+    setEditMateriJudul("");
   };
 
   // Formulir Handlers
@@ -803,10 +831,17 @@ export function AgendaFormModal({
       return;
     }
 
+    const finalMateri =
+      editingMateriId && editMateriJudul.trim()
+        ? materiList.map((m) =>
+            m.id === editingMateriId ? { ...m, judul: editMateriJudul.trim() } : m
+          )
+        : materiList;
+
     onSubmit({
       nama: nama.trim(),
       tipe,
-      materi: materiList,
+      materi: finalMateri,
       formFields,
       certificateTemplate,
       certificateConfig: certConfig
@@ -999,18 +1034,75 @@ export function AgendaFormModal({
                     materiList.map((m, idx) => (
                       <div
                         key={m.id}
-                        className="p-2 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900/40 flex items-center justify-between text-xs"
+                        className="p-2 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900/40 flex items-center justify-between gap-2 text-xs"
                       >
-                        <span className="text-zinc-800 dark:text-zinc-200 truncate">
-                          {idx + 1}. {m.judul}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => handleRemoveMateri(m.id)}
-                          className="text-zinc-400 hover:text-rose-600 cursor-pointer p-1"
-                        >
-                          <Trash2 className="w-3 h-3" />
-                        </button>
+                        {editingMateriId === m.id ? (
+                          <>
+                            <div className="flex items-center gap-1.5 flex-1 min-w-0">
+                              <span className="text-zinc-400 shrink-0">{idx + 1}.</span>
+                              <Input
+                                type="text"
+                                value={editMateriJudul}
+                                onChange={(e) => setEditMateriJudul(e.target.value)}
+                                placeholder="Nama / Judul materi..."
+                                autoFocus
+                                className="h-7 text-xs bg-white dark:bg-zinc-900 border-zinc-300 dark:border-zinc-700 rounded-md"
+                                onKeyDown={(e) => {
+                                  if (e.key === "Enter") {
+                                    e.preventDefault();
+                                    handleSaveEditMateri();
+                                  } else if (e.key === "Escape") {
+                                    e.preventDefault();
+                                    handleCancelEditMateri();
+                                  }
+                                }}
+                              />
+                            </div>
+                            <div className="flex items-center gap-1 shrink-0">
+                              <button
+                                type="button"
+                                onClick={handleSaveEditMateri}
+                                disabled={!editMateriJudul.trim()}
+                                title="Simpan"
+                                className="text-emerald-600 hover:text-emerald-700 disabled:opacity-40 cursor-pointer p-1"
+                              >
+                                <Check className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={handleCancelEditMateri}
+                                title="Batal"
+                                className="text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-200 cursor-pointer p-1"
+                              >
+                                <X className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </>
+                        ) : (
+                          <>
+                            <span className="text-zinc-800 dark:text-zinc-200 truncate">
+                              {idx + 1}. {m.judul}
+                            </span>
+                            <div className="flex items-center gap-1 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => handleStartEditMateri(m)}
+                                title="Edit nama materi"
+                                className="text-zinc-400 hover:text-blue-600 cursor-pointer p-1"
+                              >
+                                <Pencil className="w-3 h-3" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleRemoveMateri(m.id)}
+                                title="Hapus materi"
+                                className="text-zinc-400 hover:text-rose-600 cursor-pointer p-1"
+                              >
+                                <Trash2 className="w-3 h-3" />
+                              </button>
+                            </div>
+                          </>
+                        )}
                       </div>
                     ))
                   )}

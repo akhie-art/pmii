@@ -1,11 +1,12 @@
 "use client";
 
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useRef } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   GraduationCap,
   Download,
+  Upload,
   BookMarked,
   HelpCircle,
   Search,
@@ -44,6 +45,7 @@ import { SyllabusModal } from "./_components/SyllabusModal";
 import { MaterialModal } from "./_components/MaterialModal";
 import { QuizModal } from "./_components/QuizModal";
 import { DeleteConfirmationModal } from "./_components/DeleteConfirmationModal";
+import { exportMateriWorkbook, importMateriWorkbook } from "./_components/materiExcelHelpers";
 
 export default function KaderisasiPage() {
   const router = useRouter();
@@ -61,6 +63,8 @@ export default function KaderisasiPage() {
   const [selectedAgendaId, setSelectedAgendaId] = useState<string>("");
   const [activeTab, setActiveTab] = useState<"MATERIALS" | "SYLLABUS" | "QUIZ">("MATERIALS");
   const [searchQuery, setSearchQuery] = useState("");
+  const [isImportingExcel, setIsImportingExcel] = useState(false);
+  const excelInputRef = useRef<HTMLInputElement>(null);
 
   const tenantKaderisasiList = useMemo(() => {
     return kaderisasiList.filter((k) => isRecordInTenant(currentUser, k, activeTenant));
@@ -179,17 +183,18 @@ export default function KaderisasiPage() {
     loadData();
   }, []);
 
-  const updateData = async (updatedLevel: KaderisasiLevel) => {
-    if (!selectedAgenda) return;
+  const updateData = async (updatedLevel: KaderisasiLevel): Promise<boolean> => {
+    if (!selectedAgenda) return false;
     const newData = {
       ...kurikulumData,
       [selectedAgenda.nama]: updatedLevel
     };
     setKurikulumData(newData);
     try {
-      await db.saveKurikulum(newData);
+      return await db.saveKurikulumLevel(updatedLevel, newData);
     } catch (e) {
       console.error("Error saving kurikulum data to Supabase", e);
+      return false;
     }
   };
 
@@ -709,6 +714,69 @@ export default function KaderisasiPage() {
     setQuizModalOpen(false);
   };
 
+  const handleExportAllExcel = async () => {
+    if (!selectedAgenda) {
+      toast.error("Pilih agenda kaderisasi terlebih dahulu.");
+      return;
+    }
+    try {
+      await exportMateriWorkbook(selectedLevel);
+      toast.success(
+        `Berhasil mengekspor Modul (${selectedLevel.materials.length}), Silabus (${selectedLevel.syllabus.length}), dan Pre & Post Test (${selectedLevel.quiz.length}) ke Excel.`
+      );
+    } catch (err) {
+      console.error("Gagal mengekspor Excel kurikulum:", err);
+      toast.error("Gagal mengekspor data kurikulum ke Excel.");
+    }
+  };
+
+  const handleImportAllExcel = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file || !selectedAgenda) return;
+
+    if (!/\.xlsx$/i.test(file.name)) {
+      toast.error("Format berkas harus .xlsx (multi-sheet: Modul, Silabus, Pre & Post Test).");
+      return;
+    }
+
+    setIsImportingExcel(true);
+    try {
+      const buffer = await file.arrayBuffer();
+      const result = await importMateriWorkbook(buffer, selectedLevel);
+      const total = result.counts.materials + result.counts.syllabus + result.counts.quiz;
+
+      if (total === 0) {
+        toast.error(
+          "Tidak ada data valid yang ditemukan. Pastikan sheet bernama 'Modul', 'Silabus', atau 'Pre & Post Test'."
+        );
+        return;
+      }
+
+      const updatedLevel: KaderisasiLevel = {
+        ...selectedLevel,
+        materials: result.materials,
+        syllabus: result.syllabus,
+        quiz: result.quiz
+      };
+      const saved = await updateData(updatedLevel);
+      if (!saved) {
+        toast.error(
+          "Data tersimpan di cache lokal, tetapi gagal disinkronkan ke server. Pastikan Anda login dengan akun Pengurus/Admin yang aktif."
+        );
+        return;
+      }
+      toast.success(
+        `Berhasil mengimpor ${result.counts.materials} modul, ${result.counts.syllabus} silabus, dan ${result.counts.quiz} soal evaluasi.`
+      );
+    } catch (err) {
+      console.error("Gagal mengimpor Excel kurikulum:", err);
+      toast.error("Terjadi kesalahan saat membaca file Excel.");
+    } finally {
+      setIsImportingExcel(false);
+    }
+  };
+
   if (loading) {
     return (
       <div className="flex flex-col items-center justify-center min-h-[400px] text-zinc-500 font-sans">
@@ -784,8 +852,8 @@ export default function KaderisasiPage() {
           </span>
         </nav>
 
-        <div className="flex items-center gap-2.5 w-full sm:w-auto">
-          <div className="relative w-full sm:w-64">
+        <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+          <div className="relative flex-1 sm:w-64">
             <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
             <Input
               type="text"
@@ -795,6 +863,33 @@ export default function KaderisasiPage() {
               className="w-full pl-8 pr-3 py-1.5 text-xs rounded-lg bg-zinc-50 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 focus:border-blue-600 dark:focus:border-blue-500 h-8 placeholder-zinc-400 shadow-none"
             />
           </div>
+          <input
+            ref={excelInputRef}
+            type="file"
+            accept=".xlsx"
+            onChange={handleImportAllExcel}
+            className="hidden"
+          />
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => excelInputRef.current?.click()}
+            disabled={isImportingExcel || !selectedAgenda}
+            className="h-8 px-3 rounded-lg text-xs font-semibold border-zinc-200 dark:border-zinc-700 cursor-pointer flex items-center gap-1.5 shrink-0 shadow-none"
+          >
+            <Upload className="w-3.5 h-3.5" />
+            <span>{isImportingExcel ? "Mengimpor..." : "Import Excel"}</span>
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            onClick={handleExportAllExcel}
+            disabled={!selectedAgenda}
+            className="h-8 px-3 rounded-lg text-xs font-semibold border-zinc-200 dark:border-zinc-700 cursor-pointer flex items-center gap-1.5 shrink-0 shadow-none"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>Export Excel</span>
+          </Button>
         </div>
       </div>
 

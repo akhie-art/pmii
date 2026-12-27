@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useRef } from "react";
 import Link from "next/link";
 import {
   Plus,
@@ -16,7 +16,9 @@ import {
   Award,
   Layers,
   BadgeCheck,
-  ChevronRight
+  ChevronRight,
+  Download,
+  Upload
 } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -54,7 +56,7 @@ import {
 } from "@/lib/tenancy";
 import { AgendaFormModal } from "./_components/AgendaFormModal";
 import { DeleteAgendaModal } from "./_components/DeleteAgendaModal";
-import { deleteStorageFile } from "@/lib/supabase";
+import { exportToExcel, readSpreadsheetToObjects } from "@/lib/excel";
 
 export { DEFAULT_CERT_CONFIG, CERT_FIELDS, DEFAULT_FORM_FIELDS, FONT_OPTIONS };
 
@@ -147,6 +149,8 @@ export default function SistemKaderisasiPage() {
   const [deleteAgendaId, setDeleteAgendaId] = useState("");
   const [deleteAgendaName, setDeleteAgendaName] = useState("");
   const [copiedId, setCopiedId] = useState<string>("");
+  const [isImportingExcel, setIsImportingExcel] = useState(false);
+  const excelInputRef = useRef<HTMLInputElement>(null);
 
   const { showToast, FeedbackModalComponent } = useFeedbackModal();
 
@@ -269,9 +273,16 @@ export default function SistemKaderisasiPage() {
       activeTenant
     );
 
+    const previousList = kaderisasiList;
     const updated = [newAgenda, ...kaderisasiList];
     setKaderisasiList(updated);
-    await db.saveKaderisasi(updated);
+    const saved = await db.upsertKaderisasi(newAgenda);
+
+    if (!saved) {
+      setKaderisasiList(previousList);
+      showToast("Gagal menyimpan agenda kaderisasi ke server. Pastikan akun Anda memiliki akses yang sesuai.");
+      return;
+    }
 
     setShowCreateModal(false);
     showToast("Agenda kaderisasi berhasil ditambahkan.");
@@ -285,11 +296,13 @@ export default function SistemKaderisasiPage() {
     certificateTemplate?: string;
     certificateConfig?: CertificateLayoutConfig;
   }) => {
+    let updatedAgenda: Kaderisasi | null = null;
+    const previousList = kaderisasiList;
     const updated = kaderisasiList.map((item) => {
       if (item.id === editAgendaId) {
         const itemComm = item.commissariat || (activeTenant !== "ALL" ? activeTenant : "Pengurus Cabang Grobogan");
         const itemTenantId = item.tenant_id || getTenantIdByName(itemComm) || CABANG_TENANT_ID;
-        return {
+        updatedAgenda = {
           ...item,
           nama: data.nama,
           tipe: data.tipe,
@@ -301,12 +314,21 @@ export default function SistemKaderisasiPage() {
           komisariat_id: itemTenantId,
           commissariat: itemComm
         };
+        return updatedAgenda;
       }
       return item;
     });
 
+    if (!updatedAgenda) return;
+
     setKaderisasiList(updated);
-    await db.saveKaderisasi(updated);
+    const saved = await db.upsertKaderisasi(updatedAgenda);
+
+    if (!saved) {
+      setKaderisasiList(previousList);
+      showToast("Gagal memperbarui agenda kaderisasi di server. Pastikan akun Anda memiliki akses yang sesuai.");
+      return;
+    }
 
     setShowEditModal(false);
     setEditAgendaId("");
@@ -316,29 +338,165 @@ export default function SistemKaderisasiPage() {
   const confirmDeleteAgenda = async () => {
     if (!deleteAgendaId) return;
 
-    const agendaToDelete = kaderisasiList.find((item) => item.id === deleteAgendaId);
-    if (agendaToDelete) {
-      if (agendaToDelete.certificateTemplate) {
-        deleteStorageFile(agendaToDelete.certificateTemplate).catch(() => {});
-      }
-      if (agendaToDelete.syllabus?.fileUrl) {
-        deleteStorageFile(agendaToDelete.syllabus.fileUrl).catch(() => {});
-      }
-      if (agendaToDelete.modul?.fileUrl) {
-        deleteStorageFile(agendaToDelete.modul.fileUrl).catch(() => {});
-      }
-    }
-
+    const previousList = kaderisasiList;
     const remaining = kaderisasiList.filter(
       (item) => item.id !== deleteAgendaId
     );
     setKaderisasiList(remaining);
-    await db.saveKaderisasi(remaining);
+    const deleted = await db.deleteKaderisasi(deleteAgendaId);
+
+    if (!deleted) {
+      setKaderisasiList(previousList);
+      setShowDeleteConfirmModal(false);
+      showToast("Gagal menghapus agenda kaderisasi dari server. Pastikan akun Anda memiliki akses yang sesuai.");
+      return;
+    }
 
     setShowDeleteConfirmModal(false);
     setDeleteAgendaId("");
     setDeleteAgendaName("");
     showToast("Agenda kaderisasi berhasil dihapus.");
+  };
+
+  const handleExportExcel = async () => {
+    if (filteredAgendas.length === 0) {
+      showToast("Tidak ada agenda kaderisasi untuk diekspor.");
+      return;
+    }
+
+    const rows = filteredAgendas.map((agenda, idx) => ({
+      No: idx + 1,
+      "Nama Agenda": agenda.nama,
+      Tipe: agenda.tipe,
+      "Komisariat / Cabang": agenda.commissariat || "Pengurus Cabang Grobogan",
+      "Jumlah Materi": agenda.materi?.length || 0,
+      "Daftar Materi": (agenda.materi || []).map((m) => m.judul).join("; "),
+      "Syarat Pendaftaran": (agenda.formFields || []).map((f) => f.label).join("; "),
+      "Tanggal Dibuat": formatDate(agenda.createdAt)
+    }));
+
+    const dateStr = new Date().toISOString().slice(0, 10);
+    await exportToExcel(`Agenda_Kaderisasi_PMII_${dateStr}.xlsx`, [
+      {
+        name: "Agenda Kaderisasi",
+        rows,
+        colWidths: [6, 32, 14, 30, 15, 45, 40, 18]
+      }
+    ]);
+    showToast(`Berhasil mengekspor ${filteredAgendas.length} agenda kaderisasi ke Excel.`);
+  };
+
+  const normalizeTipeValue = (raw: string): "FORMAL" | "INFORMAL" | "NON_FORMAL" => {
+    const val = raw.trim().toUpperCase().replace(/[\s-]+/g, "_");
+    if (val === "INFORMAL") return "INFORMAL";
+    if (val === "NON_FORMAL" || val === "NONFORMAL") return "NON_FORMAL";
+    return "FORMAL";
+  };
+
+  const getColumnValue = (row: Record<string, string>, candidates: string[]): string => {
+    const entries = Object.entries(row);
+    for (const candidate of candidates) {
+      const target = candidate.toLowerCase();
+      const found = entries.find(([k]) => k.trim().toLowerCase() === target);
+      if (found && found[1]) return found[1].trim();
+    }
+    return "";
+  };
+
+  const handleImportExcel = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+
+    setIsImportingExcel(true);
+    try {
+      const buffer = await file.arrayBuffer();
+      const { rows } = await readSpreadsheetToObjects(buffer, { fileName: file.name });
+
+      if (rows.length === 0) {
+        showToast("File Excel kosong atau format header tidak terbaca.");
+        return;
+      }
+
+      const importedItems: Kaderisasi[] = [];
+      for (const row of rows) {
+        const namaAgenda = getColumnValue(row, ["Nama Agenda", "Nama", "Judul", "Agenda"]);
+        if (!namaAgenda) continue;
+
+        const tipeRaw = getColumnValue(row, ["Tipe", "Jenis", "Kategori"]);
+        const tipe = normalizeTipeValue(tipeRaw);
+
+        const commRaw = getColumnValue(row, ["Komisariat / Cabang", "Komisariat", "Cabang"]);
+        const targetComm =
+          commRaw ||
+          (activeTenant !== "ALL" ? activeTenant : currentUser?.commissariat || "Pengurus Cabang Grobogan");
+        const targetTenantId = getTenantIdByName(targetComm) || CABANG_TENANT_ID;
+
+        const materiRaw = getColumnValue(row, ["Daftar Materi", "Materi"]);
+        const materi: KaderisasiMateri[] = materiRaw
+          ? materiRaw
+              .split(/[;|\n]+/)
+              .map((s) => s.trim())
+              .filter(Boolean)
+              .map((judul) => ({ id: generateUUID(), judul }))
+          : [];
+
+        const syaratRaw = getColumnValue(row, ["Syarat Pendaftaran", "Syarat", "Form Fields"]);
+        const formFields: FormField[] = syaratRaw
+          ? syaratRaw
+              .split(/[;|\n]+/)
+              .map((s) => s.trim())
+              .filter(Boolean)
+              .map((label) => ({
+                id: generateUUID(),
+                label,
+                type: "file",
+                required: true
+              }))
+          : [...DEFAULT_FORM_FIELDS];
+
+        const item = enforceTenantWrite<Kaderisasi>(
+          currentUser,
+          {
+            id: generateUUID(),
+            nama: namaAgenda,
+            tipe,
+            materi,
+            formFields,
+            tenant_id: targetTenantId,
+            komisariat_id: targetTenantId,
+            commissariat: targetComm,
+            createdAt: new Date().toISOString()
+          },
+          activeTenant
+        );
+
+        importedItems.push(item);
+      }
+
+      if (importedItems.length === 0) {
+        showToast("Tidak ada baris valid yang ditemukan. Pastikan terdapat kolom 'Nama Agenda'.");
+        return;
+      }
+
+      const previousList = kaderisasiList;
+      const updated = [...importedItems, ...kaderisasiList];
+      setKaderisasiList(updated);
+
+      const saved = await db.upsertKaderisasiBatch(importedItems);
+      if (!saved) {
+        setKaderisasiList(previousList);
+        showToast("Gagal mengimpor agenda kaderisasi ke server. Pastikan akun Anda memiliki akses yang sesuai.");
+        return;
+      }
+
+      showToast(`Berhasil mengimpor ${importedItems.length} agenda kaderisasi dari Excel.`);
+    } catch (err) {
+      console.error("Gagal mengimpor Excel kaderisasi:", err);
+      showToast("Terjadi kesalahan saat membaca file Excel.");
+    } finally {
+      setIsImportingExcel(false);
+    }
   };
 
   if (!mounted) {
@@ -439,6 +597,32 @@ export default function SistemKaderisasiPage() {
             );
           })}
 
+          <input
+            ref={excelInputRef}
+            type="file"
+            accept=".xlsx,.csv"
+            onChange={handleImportExcel}
+            className="hidden"
+          />
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => excelInputRef.current?.click()}
+            disabled={isImportingExcel}
+            className="h-8 px-3 rounded-xl text-xs font-semibold border-zinc-200 dark:border-zinc-700 cursor-pointer flex items-center gap-1.5 shrink-0 whitespace-nowrap"
+          >
+            <Upload className="w-3.5 h-3.5" />
+            <span>{isImportingExcel ? "Mengimpor..." : "Import Excel"}</span>
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            onClick={handleExportExcel}
+            className="h-8 px-3 rounded-xl text-xs font-semibold border-zinc-200 dark:border-zinc-700 cursor-pointer flex items-center gap-1.5 shrink-0 whitespace-nowrap"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>Export Excel</span>
+          </Button>
           <Button
             onClick={() => setShowCreateModal(true)}
             className="h-8 px-3.5 rounded-xl text-xs font-semibold bg-blue-600 hover:bg-blue-700 text-white cursor-pointer flex items-center gap-1.5 shrink-0 whitespace-nowrap shadow-xs ml-auto sm:ml-1"

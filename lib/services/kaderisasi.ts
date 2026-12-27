@@ -2,6 +2,28 @@ import { Kaderisasi } from "./types";
 import { KEYS } from "./defaults";
 import { supabase, isSupabaseConfigured, deleteStorageFile } from "../supabase";
 import { CABANG_TENANT_ID, getTenantIdByName, getTenantNameById } from "../tenancy";
+import { saveTableData, deleteTableRow } from "./core";
+
+function normalizeKaderisasiItem(k: Kaderisasi) {
+  const commStr = typeof k.commissariat === "string" ? k.commissariat : "";
+  const resolvedTenantId =
+    k.tenant_id ||
+    k.komisariat_id ||
+    (commStr ? getTenantIdByName(commStr) : null) ||
+    CABANG_TENANT_ID;
+
+  return {
+    id: k.id,
+    nama: k.nama,
+    tipe: k.tipe,
+    tenant_id: resolvedTenantId,
+    formFields: k.formFields || [],
+    materi: k.materi || [],
+    certificateTemplate: k.certificateTemplate || null,
+    certificateConfig: k.certificateConfig || null,
+    createdAt: k.createdAt || (k as any).created_at || new Date().toISOString()
+  };
+}
 
 export async function getKaderisasi(): Promise<Kaderisasi[]> {
   let supabaseList: Kaderisasi[] = [];
@@ -64,89 +86,43 @@ export async function getKaderisasi(): Promise<Kaderisasi[]> {
 }
 
 export async function saveKaderisasi(kaderisasiList: Kaderisasi[]): Promise<boolean> {
-  // Save to LocalStorage first to guarantee persistence in fallback mode
-  if (typeof window !== "undefined") {
-    localStorage.setItem(KEYS.KADERISASI, JSON.stringify(kaderisasiList));
-  }
+  const normalized = kaderisasiList.map(normalizeKaderisasiItem);
+  return saveTableData("kaderisasi", KEYS.KADERISASI, normalized as any);
+}
 
+export async function upsertKaderisasi(item: Kaderisasi): Promise<boolean> {
+  const normalized = normalizeKaderisasiItem(item);
+  return saveTableData("kaderisasi", KEYS.KADERISASI, [normalized as any], {
+    mergeLocalCache: true
+  });
+}
+
+export async function upsertKaderisasiBatch(items: Kaderisasi[]): Promise<boolean> {
+  if (items.length === 0) return true;
+  const normalized = items.map(normalizeKaderisasiItem);
+  return saveTableData("kaderisasi", KEYS.KADERISASI, normalized as any, {
+    mergeLocalCache: true
+  });
+}
+
+export async function deleteKaderisasi(id: string): Promise<boolean> {
   if (isSupabaseConfigured && supabase) {
     try {
-      const newIds = kaderisasiList.map(k => k.id);
-      const normalized = kaderisasiList.map(k => {
-        const commStr = typeof k.commissariat === "string" ? k.commissariat : "";
-        const resolvedTenantId =
-          k.tenant_id ||
-          k.komisariat_id ||
-          (commStr ? getTenantIdByName(commStr) : null) ||
-          CABANG_TENANT_ID;
+      const { data: toDelete } = await supabase
+        .from("kaderisasi")
+        .select('id, "certificateTemplate", syllabus, modul')
+        .eq("id", id)
+        .maybeSingle();
 
-        return {
-          id: k.id,
-          nama: k.nama,
-          tipe: k.tipe,
-          tenant_id: resolvedTenantId,
-          formFields: k.formFields || [],
-          materi: k.materi || [],
-          certificateTemplate: k.certificateTemplate || null,
-          certificateConfig: k.certificateConfig || null,
-          createdAt: k.createdAt || (k as any).created_at || new Date().toISOString()
-        };
-      });
-
-      // Auto-cleanup storage files if deleting kaderisasi agenda
-      try {
-        const formattedIds = newIds.length > 0 ? `(${newIds.map(id => `"${id}"`).join(",")})` : '("00000000-0000-0000-0000-000000000000")';
-        const { data: toDeleteAgendas } = await supabase
-          .from("kaderisasi")
-          .select("id, certificateTemplate, syllabus, modul")
-          .not("id", "in", formattedIds);
-
-        if (toDeleteAgendas && toDeleteAgendas.length > 0) {
-          for (const a of toDeleteAgendas) {
-            if (a.certificateTemplate) await deleteStorageFile(a.certificateTemplate);
-            if (a.syllabus?.fileUrl) await deleteStorageFile(a.syllabus.fileUrl);
-            if (a.modul?.fileUrl) await deleteStorageFile(a.modul.fileUrl);
-          }
-        }
-      } catch (cleanupErr) {
-        console.warn("Storage auto-cleanup error on kaderisasi agenda deletion:", cleanupErr);
+      if (toDelete) {
+        if (toDelete.certificateTemplate) await deleteStorageFile(toDelete.certificateTemplate);
+        if (toDelete.syllabus?.fileUrl) await deleteStorageFile(toDelete.syllabus.fileUrl);
+        if (toDelete.modul?.fileUrl) await deleteStorageFile(toDelete.modul.fileUrl);
       }
-
-      // Delete records from Supabase that are no longer in the list
-      if (newIds.length > 0) {
-        const formattedIds = `(${newIds.map(id => `"${id}"`).join(",")})`;
-        const { error: deleteError } = await supabase
-          .from("kaderisasi")
-          .delete()
-          .not("id", "in", formattedIds);
-        if (deleteError) {
-          console.error(`Supabase sync delete error on kaderisasi:`, deleteError.message);
-        }
-      } else {
-        const { error: deleteError } = await supabase
-          .from("kaderisasi")
-          .delete()
-          .neq("id", "00000000-0000-0000-0000-000000000000");
-        if (deleteError) {
-          console.error(`Supabase sync clear error on kaderisasi:`, deleteError.message);
-        }
-      }
-
-      // Upsert updated list
-      if (normalized.length > 0) {
-        const { error: upsertError } = await supabase
-          .from("kaderisasi")
-          .upsert(normalized, { onConflict: "id" });
-        if (!upsertError) {
-          return true;
-        }
-        console.error(`Supabase write error on kaderisasi:`, upsertError.message);
-      } else {
-        return true;
-      }
-    } catch (err) {
-      console.error("Failed to save to Supabase for kaderisasi:", err);
+    } catch (cleanupErr) {
+      console.warn("Storage cleanup notice on kaderisasi deletion:", cleanupErr);
     }
   }
-  return true;
+
+  return deleteTableRow("kaderisasi", id, KEYS.KADERISASI);
 }

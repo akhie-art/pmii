@@ -5,8 +5,8 @@ import { getRequirements, saveRequirements, upsertRequirement, deleteRequirement
 import { getBoards, saveBoards, deleteBoard, deletePengurus } from "./boards";
 import { getCommissariats, saveCommissariats, upsertCommissariat, deleteCommissariat } from "./commissariats";
 import { getUsers, getUsersPaginated, saveUsers } from "./users";
-import { getKaderisasi, saveKaderisasi } from "./kaderisasi";
-import { getKurikulum, saveKurikulum } from "./kurikulum";
+import { getKaderisasi, saveKaderisasi, upsertKaderisasi, upsertKaderisasiBatch, deleteKaderisasi } from "./kaderisasi";
+import { getKurikulum, saveKurikulum, saveKurikulumLevel } from "./kurikulum";
 import {
   getSurat,
   getSuratPaginated,
@@ -118,6 +118,9 @@ export const db = {
   // Kaderisasi
   getKaderisasi,
   saveKaderisasi,
+  upsertKaderisasi,
+  upsertKaderisasiBatch,
+  deleteKaderisasi,
 
   // Surat & Template
   getSurat,
@@ -152,6 +155,7 @@ export const db = {
   // Kurikulum
   getKurikulum,
   saveKurikulum,
+  saveKurikulumLevel,
 
   // Articles
   getArticles,
